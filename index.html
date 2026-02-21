@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>HateGuard — Hate Speech Detector</title>
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+  <style>
+    /* ── Reset & Base ───────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:         #07080f;
+      --surface:    #0e1018;
+      --border:     rgba(255,255,255,0.07);
+      --text:       #e8eaf0;
+      --muted:      rgba(255,255,255,0.35);
+      --accent:     #5b6ef5;
+      --accent2:    #8b5cf6;
+      --abusive:    #ff4545;
+      --offensive:  #f5a623;
+      --neither:    #2dce72;
+      --mono:       'DM Mono', monospace;
+      --display:    'Syne', sans-serif;
+    }
+
+    html, body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--display);
+      overflow-x: hidden;
+    }
+
+    /* ── Background grid texture ────────────────────── */
+    body::before {
+      content: '';
+      position: fixed; inset: 0; z-index: 0;
+      background-image:
+        linear-gradient(rgba(91,110,245,0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(91,110,245,0.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+    }
+
+    /* ── Glow orbs ──────────────────────────────────── */
+    .orb {
+      position: fixed; border-radius: 50%;
+      filter: blur(120px); pointer-events: none; z-index: 0;
+    }
+    .orb-1 {
+      width: 500px; height: 500px;
+      background: rgba(91,110,245,0.12);
+      top: -150px; left: -150px;
+      animation: drift 12s ease-in-out infinite alternate;
+    }
+    .orb-2 {
+      width: 400px; height: 400px;
+      background: rgba(139,92,246,0.10);
+      bottom: -100px; right: -100px;
+      animation: drift 15s ease-in-out infinite alternate-reverse;
+    }
+    @keyframes drift {
+      from { transform: translate(0, 0); }
+      to   { transform: translate(40px, 30px); }
+    }
+
+    /* ── Layout ─────────────────────────────────────── */
+    .wrapper {
+      position: relative; z-index: 1;
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      min-height: 100vh;
+      max-width: 1200px;
+      margin: 0 auto;
+      gap: 0;
+    }
+    @media (max-width: 860px) {
+      .wrapper { grid-template-columns: 1fr; }
+      .sidebar { display: none; }
+    }
+
+    /* ── Main Panel ─────────────────────────────────── */
+    .main {
+      padding: 52px 48px;
+      border-right: 1px solid var(--border);
+    }
+
+    /* ── Header ─────────────────────────────────────── */
+    .header { margin-bottom: 52px; }
+
+    .logo-row {
+      display: flex; align-items: center; gap: 14px; margin-bottom: 10px;
+    }
+    .logo-icon {
+      width: 46px; height: 46px; border-radius: 14px; flex-shrink: 0;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      display: flex; align-items: center; justify-content: center;
+      font-size: 22px;
+      box-shadow: 0 0 30px rgba(91,110,245,0.35);
+      animation: pulse-glow 3s ease-in-out infinite;
+    }
+    @keyframes pulse-glow {
+      0%,100% { box-shadow: 0 0 20px rgba(91,110,245,0.3); }
+      50%      { box-shadow: 0 0 45px rgba(91,110,245,0.6); }
+    }
+    .logo-text { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; }
+    .logo-sub {
+      font-family: var(--mono); font-size: 11px;
+      color: var(--muted); letter-spacing: 1.5px;
+      text-transform: uppercase; margin-top: 2px;
+    }
+
+    .status-dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: #888; margin-left: auto; flex-shrink: 0;
+      transition: background 0.3s, box-shadow 0.3s;
+    }
+    .status-dot.online  { background: var(--neither); box-shadow: 0 0 8px var(--neither); }
+    .status-dot.offline { background: var(--abusive); }
+    .status-label {
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+      margin-left: 6px;
+    }
+
+    /* ── Lang Toggle ────────────────────────────────── */
+    .lang-toggle {
+      display: flex; gap: 8px; margin-bottom: 18px;
+    }
+    .lang-btn {
+      padding: 7px 20px; border-radius: 8px; cursor: pointer;
+      font-family: var(--display); font-size: 13px; font-weight: 600;
+      border: 1px solid var(--border);
+      background: transparent; color: var(--muted);
+      transition: all 0.2s;
+    }
+    .lang-btn.active {
+      background: rgba(91,110,245,0.15);
+      border-color: rgba(91,110,245,0.5);
+      color: #818cf8;
+    }
+    .lang-btn:hover:not(.active) { border-color: rgba(255,255,255,0.15); color: var(--text); }
+
+    /* ── Input Box ──────────────────────────────────── */
+    .input-card {
+      background: rgba(255,255,255,0.025);
+      border: 1px solid var(--border);
+      border-radius: 18px; overflow: hidden;
+      margin-bottom: 18px;
+      transition: border-color 0.2s;
+    }
+    .input-card:focus-within { border-color: rgba(91,110,245,0.4); }
+
+    #inputText {
+      width: 100%; min-height: 120px;
+      background: none; border: none; outline: none;
+      color: var(--text); font-family: var(--display);
+      font-size: 15px; font-weight: 400; line-height: 1.65;
+      padding: 20px 22px; resize: none;
+    }
+    #inputText::placeholder { color: rgba(255,255,255,0.18); }
+
+    .input-footer {
+      padding: 10px 16px;
+      border-top: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .char-count { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+    .btn-row { display: flex; gap: 8px; }
+
+    .btn-clear {
+      padding: 7px 16px; border-radius: 8px; cursor: pointer;
+      background: none; border: 1px solid var(--border);
+      color: var(--muted); font-family: var(--display); font-size: 13px;
+      transition: all 0.2s; display: none;
+    }
+    .btn-clear:hover { border-color: rgba(255,255,255,0.2); color: var(--text); }
+    .btn-clear.visible { display: block; }
+
+    .btn-analyze {
+      padding: 7px 24px; border-radius: 8px; cursor: pointer;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      border: none; color: #fff;
+      font-family: var(--display); font-size: 13px; font-weight: 700;
+      transition: all 0.2s; display: flex; align-items: center; gap: 7px;
+      opacity: 0.4; pointer-events: none;
+    }
+    .btn-analyze.ready { opacity: 1; pointer-events: all; }
+    .btn-analyze.ready:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(91,110,245,0.4); }
+    .btn-analyze.loading { opacity: 0.8; pointer-events: none; }
+
+    .spinner {
+      width: 12px; height: 12px; border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: #fff;
+      animation: spin 0.7s linear infinite;
+      display: none;
+    }
+    .btn-analyze.loading .spinner { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Error ───────────────────────────────────────── */
+    .error-box {
+      background: rgba(255,69,69,0.08);
+      border: 1px solid rgba(255,69,69,0.25);
+      border-radius: 12px; padding: 14px 18px;
+      color: #ff7070; font-size: 13px; line-height: 1.5;
+      margin-bottom: 18px; display: none;
+    }
+    .error-box.show { display: block; animation: fadeUp 0.3s ease; }
+
+    /* ── Result Card ────────────────────────────────── */
+    .result-card {
+      border-radius: 20px; padding: 28px;
+      margin-bottom: 16px;
+      display: none; animation: fadeUp 0.4s ease;
+    }
+    .result-card.show { display: block; }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .result-top { display: flex; align-items: flex-start; gap: 24px; }
+
+    /* Gauge */
+    .gauge-wrap { flex-shrink: 0; position: relative; width: 90px; height: 90px; }
+    .gauge-wrap svg { transform: rotate(-90deg); }
+    .gauge-track { fill: none; stroke: rgba(255,255,255,0.07); stroke-width: 7; }
+    .gauge-fill  {
+      fill: none; stroke-width: 7; stroke-linecap: round;
+      stroke-dasharray: 0 251.2;
+      transition: stroke-dasharray 0.9s cubic-bezier(0.34,1.56,0.64,1);
+    }
+    .gauge-label {
+      position: absolute; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-family: var(--mono); font-size: 15px; font-weight: 500;
+    }
+
+    .result-info { flex: 1; }
+    .result-eyebrow {
+      font-family: var(--mono); font-size: 10px;
+      color: var(--muted); letter-spacing: 2px;
+      text-transform: uppercase; margin-bottom: 8px;
+    }
+    .result-label {
+      font-size: 34px; font-weight: 800;
+      letter-spacing: -1px; margin-bottom: 6px;
+      text-transform: capitalize;
+    }
+    .result-desc { font-size: 13px; color: var(--muted); line-height: 1.5; margin-bottom: 18px; }
+
+    /* Prob bars */
+    .prob-bar-wrap { margin-bottom: 9px; }
+    .prob-bar-header {
+      display: flex; justify-content: space-between;
+      margin-bottom: 4px;
+    }
+    .prob-bar-label {
+      font-family: var(--mono); font-size: 11px;
+      text-transform: uppercase; letter-spacing: 1px;
+    }
+    .prob-bar-val { font-family: var(--mono); font-size: 11px; }
+    .prob-track {
+      height: 5px; border-radius: 99px;
+      background: rgba(255,255,255,0.06);
+      overflow: hidden;
+    }
+    .prob-fill {
+      height: 100%; border-radius: 99px;
+      width: 0%; transition: width 0.8s cubic-bezier(0.34,1.56,0.64,1);
+    }
+
+    /* Meta row */
+    .result-meta {
+      margin-top: 20px; padding-top: 16px;
+      border-top: 1px solid rgba(255,255,255,0.06);
+      display: flex; gap: 28px; flex-wrap: wrap;
+    }
+    .meta-item-label {
+      font-family: var(--mono); font-size: 10px;
+      color: rgba(255,255,255,0.22); text-transform: uppercase;
+      letter-spacing: 1.5px; margin-bottom: 3px;
+    }
+    .meta-item-val {
+      font-family: var(--mono); font-size: 12px;
+      color: rgba(255,255,255,0.55);
+    }
+
+    /* ── Breakdown toggle ───────────────────────────── */
+    .breakdown-toggle {
+      width: 100%; padding: 12px 18px;
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border); border-radius: 12px;
+      color: var(--muted); cursor: pointer;
+      font-family: var(--display); font-size: 13px;
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 8px; transition: background 0.2s;
+      display: none;
+    }
+    .breakdown-toggle.show { display: flex; }
+    .breakdown-toggle:hover { background: rgba(255,255,255,0.04); }
+
+    .breakdown-grid {
+      display: grid; grid-template-columns: repeat(3,1fr); gap: 10px;
+      margin-bottom: 16px; display: none;
+    }
+    .breakdown-grid.show { display: grid; animation: fadeUp 0.3s ease; }
+
+    .breakdown-card {
+      background: rgba(255,255,255,0.025);
+      border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px;
+    }
+    .breakdown-card-title {
+      font-family: var(--mono); font-size: 10px;
+      color: rgba(255,255,255,0.28); text-transform: uppercase;
+      letter-spacing: 1.5px; margin-bottom: 10px;
+    }
+
+    /* ── Empty state ────────────────────────────────── */
+    .empty-state {
+      text-align: center; padding: 60px 20px;
+      color: rgba(255,255,255,0.1);
+    }
+    .empty-state-icon { font-size: 48px; margin-bottom: 14px; opacity: 0.35; }
+    .empty-state-text {
+      font-family: var(--mono); font-size: 12px;
+      letter-spacing: 1.5px; text-transform: uppercase;
+    }
+
+    /* ── Sidebar ─────────────────────────────────────── */
+    .sidebar {
+      padding: 52px 28px;
+      overflow-y: auto;
+    }
+    .sidebar-title {
+      font-family: var(--mono); font-size: 10px;
+      color: rgba(255,255,255,0.22); text-transform: uppercase;
+      letter-spacing: 2px; margin-bottom: 18px;
+    }
+
+    .history-item {
+      width: 100%; text-align: left;
+      background: none; border: 1px solid rgba(255,255,255,0.05);
+      border-radius: 10px; padding: 10px 13px;
+      cursor: pointer; margin-bottom: 7px;
+      display: flex; align-items: center; gap: 10px;
+      transition: background 0.2s;
+      font-family: var(--display);
+    }
+    .history-item:hover { background: rgba(255,255,255,0.03); }
+
+    .history-dot {
+      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+    }
+    .history-text {
+      font-size: 12px; color: rgba(255,255,255,0.5);
+      flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .history-label {
+      font-family: var(--mono); font-size: 10px;
+      text-transform: uppercase; flex-shrink: 0;
+    }
+
+    /* ── Stats ───────────────────────────────────────── */
+    .stats-box {
+      margin-top: 24px; padding: 16px;
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border); border-radius: 12px;
+      display: none;
+    }
+    .stats-box.show { display: block; }
+    .stats-title {
+      font-family: var(--mono); font-size: 10px;
+      color: rgba(255,255,255,0.2); text-transform: uppercase;
+      letter-spacing: 2px; margin-bottom: 12px;
+    }
+    .stat-row {
+      display: flex; justify-content: space-between;
+      margin-bottom: 7px; font-size: 12px;
+    }
+    .stat-name { text-transform: capitalize; }
+    .stat-val  { font-family: var(--mono); color: rgba(255,255,255,0.4); }
+  </style>
+</head>
+<body>
+
+<div class="orb orb-1"></div>
+<div class="orb orb-2"></div>
+
+<div class="wrapper">
+
+  <!-- ══════════════ MAIN PANEL ══════════════ -->
+  <main class="main">
+
+    <!-- Header -->
+    <div class="header">
+      <div class="logo-row">
+        <div class="logo-icon">🛡️</div>
+        <div>
+          <div class="logo-text">HateGuard</div>
+          <div class="logo-sub">FastText · CNN · BiLSTM · Attention · XGBoost · LightGBM</div>
+        </div>
+        <div style="margin-left:auto;display:flex;align-items:center;gap:6px">
+          <div class="status-dot" id="statusDot"></div>
+          <span class="status-label" id="statusLabel">checking...</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Language Toggle -->
+    <div class="lang-toggle">
+      <button class="lang-btn active" onclick="setLang('english',this)">English</button>
+      <button class="lang-btn"        onclick="setLang('hindi',this)">Hindi</button>
+    </div>
+
+    <!-- Input -->
+    <div class="input-card">
+      <textarea id="inputText" rows="5"
+        placeholder="Type or paste a tweet / text to analyze for hate speech..."
+        oninput="onInput()"
+        onkeydown="if(event.ctrlKey&&event.key==='Enter')analyze()"></textarea>
+      <div class="input-footer">
+        <span class="char-count"><span id="charCount">0</span>/2000 · Ctrl+Enter to analyze</span>
+        <div class="btn-row">
+          <button class="btn-clear" id="btnClear" onclick="clearAll()">Clear</button>
+          <button class="btn-analyze" id="btnAnalyze" onclick="analyze()">
+            <div class="spinner" id="spinner"></div>
+            <span id="btnText">Analyze →</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Error -->
+    <div class="error-box" id="errorBox"></div>
+
+    <!-- Result Card -->
+    <div class="result-card" id="resultCard">
+      <div class="result-top">
+        <!-- Gauge -->
+        <div class="gauge-wrap">
+          <svg width="90" height="90" viewBox="0 0 90 90">
+            <circle class="gauge-track" cx="45" cy="45" r="40"/>
+            <circle class="gauge-fill"  cx="45" cy="45" r="40" id="gaugeFill"/>
+          </svg>
+          <div class="gauge-label" id="gaugeLabel">0%</div>
+        </div>
+        <!-- Info -->
+        <div class="result-info">
+          <div class="result-eyebrow">Detection Result</div>
+          <div class="result-label" id="resultLabel">—</div>
+          <div class="result-desc"  id="resultDesc">—</div>
+          <div id="probBars"></div>
+        </div>
+      </div>
+      <!-- Meta -->
+      <div class="result-meta" id="resultMeta"></div>
+    </div>
+
+    <!-- Breakdown -->
+    <button class="breakdown-toggle" id="breakdownToggle" onclick="toggleBreakdown()">
+      <span>Individual Model Breakdown</span>
+      <span id="breakdownArrow">▼ Show</span>
+    </button>
+    <div class="breakdown-grid" id="breakdownGrid"></div>
+
+    <!-- Empty state -->
+    <div class="empty-state" id="emptyState">
+      <div class="empty-state-icon">🛡️</div>
+      <div class="empty-state-text">Enter text above and hit Analyze</div>
+    </div>
+
+  </main>
+
+  <!-- ══════════════ SIDEBAR ══════════════ -->
+  <aside class="sidebar">
+    <div class="sidebar-title">Recent · <span id="historyCount">0</span></div>
+    <div id="historyList"></div>
+    <div class="stats-box" id="statsBox">
+      <div class="stats-title">Session Stats</div>
+      <div id="statsContent"></div>
+    </div>
+  </aside>
+
+</div>
+
+<script>
+// ── Config ────────────────────────────────────────────────────
+const API = '';
+
+const LABELS = {
+  abusive:   { color: '#ff4545', bg: 'rgba(255,69,69,0.10)',  border: 'rgba(255,69,69,0.30)',  icon: '⚠️', desc: 'Contains abusive language targeting individuals or groups.' },
+  offensive: { color: '#f5a623', bg: 'rgba(245,166,35,0.10)', border: 'rgba(245,166,35,0.30)', icon: '🔶', desc: 'Contains offensive language but not direct targeted abuse.' },
+  neither:   { color: '#2dce72', bg: 'rgba(45,206,114,0.10)', border: 'rgba(45,206,114,0.30)', icon: '✅', desc: 'No hate speech detected — content appears clean.' },
+};
+
+// ── State ─────────────────────────────────────────────────────
+let language    = 'english';
+let history     = [];
+let breakdown   = false;
+let lastResult  = null;
+
+// ── Health check ──────────────────────────────────────────────
+async function checkHealth() {
+  try {
+    const r = await fetch(`${API}/health`);
+    const d = await r.json();
+    const ok = d.status === 'ok';
+    document.getElementById('statusDot').className   = 'status-dot ' + (ok ? 'online' : 'offline');
+    document.getElementById('statusLabel').textContent = ok ? 'online' : 'offline';
+  } catch {
+    document.getElementById('statusDot').className   = 'status-dot offline';
+    document.getElementById('statusLabel').textContent = 'offline';
+  }
+}
+checkHealth();
+setInterval(checkHealth, 15000);
+
+// ── Lang toggle ───────────────────────────────────────────────
+function setLang(lang, btn) {
+  language = lang;
+  document.querySelectorAll('.lang-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+}
+
+// ── Input handling ────────────────────────────────────────────
+function onInput() {
+  const val = document.getElementById('inputText').value;
+  document.getElementById('charCount').textContent = val.length;
+  const btn = document.getElementById('btnAnalyze');
+  const clr = document.getElementById('btnClear');
+  btn.classList.toggle('ready', val.trim().length > 0);
+  clr.classList.toggle('visible', val.trim().length > 0);
+}
+
+function clearAll() {
+  document.getElementById('inputText').value = '';
+  document.getElementById('charCount').textContent = '0';
+  document.getElementById('btnAnalyze').classList.remove('ready');
+  document.getElementById('btnClear').classList.remove('visible');
+  hideResult();
+  hideError();
+}
+
+// ── Analyze ───────────────────────────────────────────────────
+async function analyze() {
+  const text = document.getElementById('inputText').value.trim();
+  if (!text) return;
+
+  setLoading(true);
+  hideResult(); hideError();
+
+  try {
+    const res = await fetch(`${API}/predict`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, language })
+    });
+    if (!res.ok) throw new Error(`Server error: ${res.status}`);
+    const data = await res.json();
+    lastResult = data;
+    showResult(data, text);
+    addHistory(text, data);
+  } catch (e) {
+    showError(e.message.includes('fetch')
+      ? '⚠️ Server error. Make sure Flask is running.'
+      : '⚠️ ' + e.message);
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ── Show result ───────────────────────────────────────────────
+function showResult(data, text) {
+  const cfg  = LABELS[data.label];
+  const card = document.getElementById('resultCard');
+
+  // Card style
+  card.style.background   = cfg.bg;
+  card.style.border       = `1px solid ${cfg.border}`;
+  card.classList.add('show');
+
+  // Gauge
+  const circ = 2 * Math.PI * 40;
+  const fill = document.getElementById('gaugeFill');
+  fill.style.stroke = cfg.color;
+  setTimeout(() => {
+    fill.style.strokeDasharray = `${circ * data.confidence} ${circ}`;
+  }, 50);
+  document.getElementById('gaugeLabel').textContent = Math.round(data.confidence * 100) + '%';
+  document.getElementById('gaugeLabel').style.color = cfg.color;
+
+  // Label
+  document.getElementById('resultLabel').textContent = cfg.icon + ' ' + data.label;
+  document.getElementById('resultLabel').style.color = cfg.color;
+  document.getElementById('resultDesc').textContent  = cfg.desc;
+
+  // Prob bars
+  const probs  = data.probabilities;
+  const probEl = document.getElementById('probBars');
+  probEl.innerHTML = '';
+  Object.entries(probs).forEach(([lbl, val]) => {
+    const isMain = lbl === data.label;
+    const c = LABELS[lbl].color;
+    const pct = (val * 100).toFixed(1);
+    probEl.innerHTML += `
+      <div class="prob-bar-wrap">
+        <div class="prob-bar-header">
+          <span class="prob-bar-label" style="color:${isMain ? c : 'rgba(255,255,255,0.3)'}">${lbl}</span>
+          <span class="prob-bar-val"   style="color:${isMain ? c : 'rgba(255,255,255,0.3)'}">${pct}%</span>
+        </div>
+        <div class="prob-track">
+          <div class="prob-fill" id="bar-${lbl}"
+               style="background:${isMain ? c : 'rgba(255,255,255,0.12)'};
+                      ${isMain ? `box-shadow:0 0 10px ${c}55` : ''}"></div>
+        </div>
+      </div>`;
+  });
+  // Animate bars
+  setTimeout(() => {
+    Object.entries(probs).forEach(([lbl, val]) => {
+      const el = document.getElementById('bar-' + lbl);
+      if (el) el.style.width = (val * 100) + '%';
+    });
+  }, 60);
+
+  // Meta
+  document.getElementById('resultMeta').innerHTML = `
+    <div><div class="meta-item-label">Language</div><div class="meta-item-val">${data.language}</div></div>
+    <div><div class="meta-item-label">Model</div><div class="meta-item-val">Ensemble (60/20/20)</div></div>
+    <div><div class="meta-item-label">Time</div><div class="meta-item-val">${data.processing_time_ms}ms</div></div>
+  `;
+
+  // Breakdown button
+  if (data.model_scores) {
+    document.getElementById('breakdownToggle').classList.add('show');
+    buildBreakdown(data);
+  }
+
+  document.getElementById('emptyState').style.display = 'none';
+}
+
+// ── Breakdown ─────────────────────────────────────────────────
+function toggleBreakdown() {
+  breakdown = !breakdown;
+  document.getElementById('breakdownGrid').classList.toggle('show', breakdown);
+  document.getElementById('breakdownArrow').textContent = breakdown ? '▲ Hide' : '▼ Show';
+}
+
+function buildBreakdown(data) {
+  const grid = document.getElementById('breakdownGrid');
+  grid.innerHTML = '';
+  Object.entries(data.model_scores).forEach(([model, scores]) => {
+    const topLabel = Object.entries(scores).sort((a,b) => b[1]-a[1])[0][0];
+    let barsHtml = '';
+    Object.entries(scores).forEach(([lbl, val]) => {
+      const isTop = lbl === topLabel;
+      const c = LABELS[lbl].color;
+      barsHtml += `
+        <div class="prob-bar-wrap">
+          <div class="prob-bar-header">
+            <span class="prob-bar-label" style="color:${isTop?c:'rgba(255,255,255,0.25)'};font-size:10px">${lbl}</span>
+            <span class="prob-bar-val"   style="color:${isTop?c:'rgba(255,255,255,0.25)'};font-size:10px">${(val*100).toFixed(1)}%</span>
+          </div>
+          <div class="prob-track"><div class="prob-fill" style="width:${val*100}%;background:${isTop?c:'rgba(255,255,255,0.1)'}"></div></div>
+        </div>`;
+    });
+    grid.innerHTML += `
+      <div class="breakdown-card">
+        <div class="breakdown-card-title">${model.replace(/_/g,' ')}</div>
+        ${barsHtml}
+      </div>`;
+  });
+}
+
+// ── History ───────────────────────────────────────────────────
+function addHistory(text, data) {
+  history.unshift({ text, data });
+  if (history.length > 20) history.pop();
+  renderHistory();
+}
+
+function renderHistory() {
+  const list  = document.getElementById('historyList');
+  const count = document.getElementById('historyCount');
+  count.textContent = history.length;
+  list.innerHTML = history.map((item, i) => {
+    const cfg = LABELS[item.data.label];
+    const short = item.text.length > 50 ? item.text.slice(0,50)+'…' : item.text;
+    return `
+      <button class="history-item" onclick="loadHistory(${i})">
+        <div class="history-dot" style="background:${cfg.color};box-shadow:0 0 6px ${cfg.color}"></div>
+        <span class="history-text">${escHtml(short)}</span>
+        <span class="history-label" style="color:${cfg.color}">${item.data.label}</span>
+      </button>`;
+  }).join('');
+
+  // Stats
+  if (history.length >= 3) {
+    const counts = {};
+    history.forEach(h => { counts[h.data.label] = (counts[h.data.label]||0)+1; });
+    document.getElementById('statsBox').classList.add('show');
+    document.getElementById('statsContent').innerHTML =
+      Object.entries(counts).map(([lbl, cnt]) => `
+        <div class="stat-row">
+          <span class="stat-name" style="color:${LABELS[lbl].color}">${lbl}</span>
+          <span class="stat-val">${cnt}/${history.length} · ${Math.round(cnt/history.length*100)}%</span>
+        </div>`).join('');
+  }
+}
+
+function loadHistory(i) {
+  const item = history[i];
+  document.getElementById('inputText').value = item.text;
+  onInput();
+  lastResult = item.data;
+  showResult(item.data, item.text);
+  // Restore language
+  language = item.data.language;
+  document.querySelectorAll('.lang-btn').forEach(b => {
+    b.classList.toggle('active', b.textContent.toLowerCase() === language);
+  });
+}
+
+// ── Helpers ───────────────────────────────────────────────────
+function setLoading(on) {
+  const btn = document.getElementById('btnAnalyze');
+  btn.classList.toggle('loading', on);
+  document.getElementById('spinner').style.display = on ? 'block' : 'none';
+  document.getElementById('btnText').textContent   = on ? 'Analyzing…' : 'Analyze →';
+}
+
+function showError(msg) {
+  const el = document.getElementById('errorBox');
+  el.textContent = msg; el.classList.add('show');
+}
+function hideError() { document.getElementById('errorBox').classList.remove('show'); }
+
+function hideResult() {
+  document.getElementById('resultCard').classList.remove('show');
+  document.getElementById('breakdownToggle').classList.remove('show');
+  document.getElementById('breakdownGrid').classList.remove('show');
+  document.getElementById('emptyState').style.display = '';
+  breakdown = false;
+  document.getElementById('breakdownArrow').textContent = '▼ Show';
+  // Reset gauge
+  document.getElementById('gaugeFill').style.strokeDasharray = '0 251.2';
+}
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+</script>
+</body>
+</html>
